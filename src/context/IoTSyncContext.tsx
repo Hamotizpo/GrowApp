@@ -19,27 +19,40 @@ export interface IoTState {
   telemetryHistory: any[]; // Unified history for advanced charting
 }
 
+export interface DiscoveredDevice {
+  mac: string;
+  pairingCode: string;
+  model: string;
+}
+
 export interface IoTSyncContextType {
   state: IoTState;
   mqttClient: MqttClient | null;
   deviceId: string | null;
   isConnected: boolean;
+  discoveredDevices: DiscoveredDevice[];
   sendCloudCommand: (cmd: string) => void;
   apiCall: (path: string, options?: any) => Promise<any>;
   loadHistory: (hours: number) => Promise<void>;
+  pairDevice: (mac: string, code: string) => Promise<boolean>;
+  addDeviceManually: (deviceId: string) => Promise<boolean>;
+  userDevices: any[];
+  switchDevice: (deviceId: string) => void;
 }
 
 const IoTSyncContext = createContext<IoTSyncContextType | undefined>(undefined);
 
-const GLOBAL_BROKER = "18f6ef16c2a143b393199361032fe7c2.s1.eu.hivemq.cloud";
-const GLOBAL_PORT = 8884;
-const GLOBAL_USER = "Growsafe";
-const GLOBAL_PASS = "Bremen2016";
+const GLOBAL_BROKER = "mqtt.soli-data-tech.com";
+const GLOBAL_PORT = 443;
+const GLOBAL_USER = "webapp_client";
+const GLOBAL_PASS = "WebAppSecure2026!";
 
 export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const [mqttClient, setMqttClient] = useState<MqttClient | null>(null);
+  const clientRef = React.useRef<MqttClient | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
+  const [userDevices, setUserDevices] = useState<any[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const [state, setState] = useState<IoTState>({
     sensors: {},
@@ -63,6 +76,7 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
       const devices: any[] = [];
       snapshot.forEach(doc => devices.push({ id: doc.id, ...doc.data() }));
       
+      setUserDevices(devices);
       console.log("[REACT-CLOUD] Firestore Devices:", devices);
       
       if (devices.length > 0) {
@@ -75,64 +89,75 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       unsubscribe();
-      if (mqttClient) {
-        mqttClient.end();
+      if (clientRef.current) {
+        clientRef.current.end();
+        clientRef.current = null;
       }
     };
   }, [user]);
 
   const loadHistoryForDevice = async (uid: string, devId: string, hours: number) => {
     try {
-      const numBuckets = hours === -1 ? -1 : Math.max(1, Math.ceil(hours * 6));
-      console.log(`[IoTSyncContext] Loading history covering ${hours}h (${numBuckets} buckets)`);
-      const hLogs = await telemetryDB.fetchHistoricalLogs(uid, devId, numBuckets);
-      let formattedLogs = hLogs.map((l: any) => ({
-        id: 'mqtt_' + l.ts + Math.random(),
-        ts: new Date(l.ts).toLocaleTimeString(),
-        lvl: l.level,
-        tag: l.tag,
-        topic: l.topic,
-        msg: l.msg
-      }));
+      if (devId === "discovery") return;
+      console.log(`[IoTSyncContext] Loading history covering ${hours}h via Node-RED API...`);
+      
+      const fetchField = async (field: string) => {
+        const url = `https://api.soli-data-tech.com/api/history?deviceId=${devId}&field=${field}&range=-${hours}h`;
+        const res = await fetch(url);
+        if (res.ok) {
+           const data = await res.json();
+           console.log(`[Node-RED API Success] URL: ${url}`, data);
+           return Array.isArray(data) ? data : [];
+        }
+        console.warn(`[Node-RED API Error] url: ${url}, status: ${res.status}`);
+        return [];
+      };
 
-      const hTele = await telemetryDB.fetchHistoricalTelemetry(uid, devId, numBuckets);
-      let formattedTele = hTele
-        .filter((t: any) => t.topic.endsWith('/tele/sensors') || (t.topic.endsWith('/tele') && t.data?.type === 'sensors'))
-        .map((t: any) => {
-          const normalizedData = {
-            ...t.data,
-            temperature: t.data.temperature ?? t.data.t,
-            humidity: t.data.humidity ?? t.data.h
-          };
-          return {
-            ts: t.ts,
-            t: normalizedData.temperature,
-            h: normalizedData.humidity,
-            p_pzem: t.data.pwr?.p ?? t.data.pzem?.p,
-            p_ina: t.data.ina?.p,
-            v: t.data.pwr?.v ?? t.data.ina?.v,
-            a: t.data.pwr?.a ?? t.data.ina?.a
-          };
-        });
+      const [tempData, humData, wattData] = await Promise.all([
+        fetchField('temperature'),
+        fetchField('humidity'),
+        fetchField('watt')
+      ]);
+
+      console.log("================= [NODE-RED API RECEIVED DATA] =================");
+      console.log(`[NODE-RED API] Total data points queried for Device: "${devId}" over the last ${hours}h`);
+      console.log(`- Temperature (field: temperature): ${tempData.length} records`, tempData.slice(0, 5));
+      console.log(`- Humidity (field: humidity): ${humData.length} records`, humData.slice(0, 5));
+      console.log(`- Power Consumption (field: watt): ${wattData.length} records`, wattData.slice(0, 5));
+      console.log("================================================================");
+
+      const merged: Record<string, any> = {};
+      
+      const mergeData = (dataArray: any[], key: string) => {
+          dataArray.forEach(item => {
+              if(!item.timestamp) return;
+              const ts = new Date(item.timestamp).getTime();
+              if (!merged[ts]) merged[ts] = { ts };
+              merged[ts][key] = item.value;
+          });
+      };
+      
+      mergeData(tempData, 't');
+      mergeData(humData, 'h');
+      mergeData(wattData, 'p_pzem');
+      
+      let formattedTele = Object.values(merged).sort((a: any, b: any) => a.ts - b.ts);
+      console.log("[NODE-RED API] Merged & Formatted Telemetry History rows:", formattedTele.length, formattedTele.slice(0, 10));
 
       // Simple Downsampling for performance if there's too much data
       if (formattedTele.length > 10000) {
         const factor = Math.ceil(formattedTele.length / 10000);
         formattedTele = formattedTele.filter((_, idx) => idx % factor === 0);
       }
-      if (formattedLogs.length > 2000) {
-        formattedLogs = formattedLogs.slice(-2000); // Only keep recent logs for UI responsiveness
-      }
 
       setState(prev => {
         return {
           ...prev,
-          logs: formattedLogs,
           telemetryHistory: formattedTele
         };
       });
-    } catch(e) {
-      console.warn("[IoTSyncContext] Failed to load history", e);
+    } catch(e: any) {
+      console.error("[IoTSyncContext] Failed to load history from API:", e.message || e);
     }
   };
 
@@ -142,75 +167,121 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredDevice[]>([]);
+
   const connectToDevice = async (device: any, userId: string) => {
-    if (mqttClient) {
-      if (deviceId === device.id && mqttClient.connected) return;
-      mqttClient.end();
+    if (clientRef.current) {
+      if (deviceId === device.id && clientRef.current.connected) return;
+      clientRef.current.end();
+      clientRef.current = null;
     }
     
     setDeviceId(device.id);
-    telemetryDB.setIdentity(userId, device.id);
     
-    // Trigger backend cloud subscription
-    fetch('/api/telemetry/subscribe', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userId,
-        deviceId: device.id,
-        mqttHost: device.mqttHost,
-        mqttPort: device.mqttPort
-      })
-    }).catch(err => console.error("Failed to trigger cloud subscription", err));
+    // Preload state from Firestore cached device data
+    if (device && device.id !== "discovery") {
+      setState(prev => {
+        const normalizedSensors = {
+          ...prev.sensors,
+          temperature: device.temperature !== undefined ? device.temperature : prev.sensors?.temperature,
+          humidity: device.humidity !== undefined ? device.humidity : prev.sensors?.humidity,
+          soil: device.soil !== undefined ? device.soil : prev.sensors?.soil,
+          pwr: device.pwr !== undefined ? device.pwr : prev.sensors?.pwr,
+          ina: device.ina !== undefined ? device.ina : prev.sensors?.ina,
+          tankEmpty: device.tankEmpty !== undefined ? device.tankEmpty : prev.sensors?.tankEmpty,
+          cabinetTemp: device.cabinetTemp !== undefined ? device.cabinetTemp : prev.sensors?.cabinetTemp,
+          device: device.device || device.model || 'GrowSafe ESP32',
+          ts: device.ts,
+        };
 
-    // Initial preload: 1 hour (6 buckets)
-    await loadHistoryForDevice(userId, device.id, 1);
+        const env = device.env || {};
+        const envConfig = {
+          ...env,
+          minTemperature: env.minTemperature ?? env.minTemp ?? env.tMin,
+          maxTemperature: env.maxTemperature ?? env.maxTemp ?? env.tMax,
+          criticalTemperature: env.criticalTemperature ?? env.criticalTemp ?? env.tCri ?? env.tCritic ?? env.criticalTemp,
+          tempNightDiff: env.tempNightDiff ?? env.tNd ?? env.tempND ?? env.tempNd,
+          
+          minHumidity: env.minHumidity ?? env.minHumi ?? env.hMin,
+          maxHumidity: env.maxHumidity ?? env.maxHumi ?? env.hMax,
+          humidityNightDiff: env.humidityNightDiff ?? env.humiNightDiff ?? env.hNd ?? env.humidND ?? env.humidNd,
 
-    const broker = device.mqttHost || GLOBAL_BROKER; 
-    const port = device.mqttPort || GLOBAL_PORT;
-    
-    telemetryDB.setIdentity(userId, device.id);
+          dayStartTime: env.dayStartTime ?? env.dStart,
+          nightStartTime: env.nightStartTime ?? env.nStart,
 
-    console.log(`[REACT-CLOUD] MQTT Connect: ${broker}:${port} (ID: ${device.id})`);
+          soilAdcWet: env.soilAdcWet ?? env.wet,
+          soilAdcMoist: env.soilAdcMoist ?? env.moist,
+          soilAdcDry: env.soilAdcDry ?? env.dry,
+
+          external_vent_fan: env.external_vent_fan ?? env.extVent,
+          external_int_fan: env.external_int_fan ?? env.extInt,
+          external_humidifier: env.external_humidifier ?? env.extHumi,
+          external_heater: env.external_heater ?? env.extHeat
+        };
+
+        return {
+          ...prev,
+          sensors: normalizedSensors,
+          actors: device.actors !== undefined ? device.actors : prev.actors,
+          system: {
+            ...prev.system,
+            ...device,
+            envConfig
+          }
+        };
+      });
+
+      // Initial preload: 1 hour (fallback to -1 later for all)
+      await loadHistoryForDevice(userId, device.id, 1);
+    }
+
+    const broker = GLOBAL_BROKER; 
+    const port = GLOBAL_PORT;
+    const username = GLOBAL_USER;
+    const password = GLOBAL_PASS;
+
+    console.log(`[REACT-CLOUD] MQTT Connect: wss://${broker}:${port}/mqtt (ID: ${device.id})`);
     
     const options = {
       clientId: `web_ui_${Math.random().toString(16).substring(2, 10)}`,
-      username: device.mqttUser || GLOBAL_USER,
-      password: device.mqttPassword || GLOBAL_PASS,
+      username: username,
+      password: password,
       clean: true, 
       connectTimeout: 15000, 
       reconnectPeriod: 5000,
     };
 
     try {
-      const client = mqtt.connect(`wss://${broker}:${port}/mqtt`, options);
+      // Use protocol wss:// to connect directly from the browser
+      const protocol = broker.includes('://') ? '' : 'wss://';
+      let url = `${protocol}${broker}:${port}/mqtt`;
+      if (broker === 'mqtt.soli-data-tech.com' && port === 443) {
+         url = 'wss://mqtt.soli-data-tech.com/mqtt'; // Usually requires /mqtt path for EMQX/Mosquitto over wss
+      }
+      const client = mqtt.connect(url, options);
+      clientRef.current = client;
       setMqttClient(client);
 
       client.on('connect', () => {
         console.log("[REACT-CLOUD] MQTT Connected");
         setIsConnected(true);
         if (device.id !== "discovery") {
-            const baseV1 = `uc2/v1/${userId}/${device.id}`;
-            const baseV2 = `uc2/v2/${userId}/${device.id}`;
-            const sub = (base: string) => {
-              client.subscribe(`${base}/tele/#`);
-              client.subscribe(`${base}/tele`);
-              client.subscribe(`${base}/state/#`);
-              client.subscribe(`${base}/status`);
-              client.subscribe(`${base}/config`);
-              client.subscribe(`${base}/log`);
-              client.subscribe(`${base}/esp_log`);
-            };
-            sub(baseV1);
-            sub(baseV2);
-        } else {
-            client.subscribe("uc2/discovery/+/info");
-            client.subscribe("uc2/discovery/+/tele/#");
-            client.subscribe("uc2/discovery/+/state/#");
-            client.subscribe("uc2/discovery/+/config");
-            client.subscribe(`uc2/v1/${userId}/+/tele/sensors`);
-            client.subscribe(`uc2/v2/${userId}/+/tele`);
+            // Subscribe explicitly to user's private channel and TestUser fallback to comply with ACL rules in EMQX
+            const baseUser = `uc2/v2/${userId}/${device.id}/#`;
+            const baseTest = `uc2/v2/TestUser/${device.id}/#`;
+            
+            client.subscribe(baseUser, (err) => {
+               if (err) console.error("Error subscribing to", baseUser, err);
+               else console.log("Subscribed to", baseUser);
+            });
+            client.subscribe(baseTest, (err) => {
+               if (err) console.error("Error subscribing to", baseTest, err);
+               else console.log("Subscribed to", baseTest);
+            });
         }
+        
+        // Always subscribe to Discovery, to find new unconfigured devices on the fly
+        client.subscribe("uc2/v2/discovery/+/info");
       });
 
       client.on('message', (topic, message) => {
@@ -241,7 +312,6 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
 
   const handleLogData = (payload: string, topic: string) => {
     const isEsp = topic.endsWith('esp_log');
-    telemetryDB.appendLog(2, isEsp ? 'ESP' : 'LOG', payload, topic);
 
     setState(prev => {
       const newLog = {
@@ -257,12 +327,67 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const switchDevice = (newDeviceId: string) => {
+    const device = userDevices.find(d => d.id === newDeviceId);
+    if (device && user) {
+      console.log("[REACT-CLOUD] Switching to device:", newDeviceId);
+      connectToDevice(device, user.uid);
+    } else {
+      console.warn("[REACT-CLOUD] Could not switch to device:", newDeviceId, "- user or device not found");
+    }
+  };
+
+  const addDeviceManually = async (deviceId: string): Promise<boolean> => {
+    if (!user) return false;
+    try {
+      console.log(`[REACT-CLOUD] Manually adding device ${deviceId} to user ${user.uid}`);
+      await setDoc(doc(db, "users", user.uid, "devices", deviceId), {
+        pairedAt: Date.now(),
+        updatedVia: 'Manual_Add'
+      }, { merge: true });
+      return true;
+    } catch (e) {
+      console.error("Failed to add device manually", e);
+      return false;
+    }
+  };
+
+  const pairDevice = async (mac: string, code: string): Promise<boolean> => {
+    const activeClient = clientRef.current;
+    if (!activeClient || !activeClient.connected || !user) {
+      console.warn("MQTT client not connected or user null");
+      return false;
+    }
+    
+    // Verify code exists in discovered
+    const target = discoveredDevices.find(d => d.mac === mac);
+    if (!target) return false;
+    
+    if (target.pairingCode && String(target.pairingCode) !== code) {
+      console.warn("Invalid pairing code");
+      return false;
+    }
+
+    // Publish to the discovery serial CMD topic
+    console.log(`[REACT-CLOUD] Pairing device ${mac} to user ${user.uid}`);
+    activeClient.publish(`uc2/v2/discovery/${mac}/cmd/serial`, `pair ${user.uid} ${code}`, { qos: 1 });
+    
+    // Save to Firestore so we start connecting properly next reboot
+    try {
+      const deviceRef = doc(db, "users", user.uid, "devices", mac);
+      await setDoc(deviceRef, { id: mac, model: target.model || "ESP32", pairedAt: Date.now() }, { merge: true });
+      // Remove from discovered devices locally
+      setDiscoveredDevices(prev => prev.filter(d => d.mac !== mac));
+      return true;
+    } catch (e) {
+      console.error("Failed to commit device pairing to firestore", e);
+      return false;
+    }
+  };
+
   const handleMqttData = (topic: string, data: any, userId: string) => {
-    // 0. Global telemetry logging for ALL incoming JSON messages
+    // 0. Provide unified Debug UI logging
     if (deviceId !== "discovery") {
-      telemetryDB.appendTelemetry(topic, data);
-      
-      // Also add to live logs for easier debug
       setState(prev => {
         const newLog = {
           id: 'mqtt_' + Date.now() + Math.random(),
@@ -277,12 +402,17 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
       });
     }
 
-    // 0.1. Auto-Recovery for discovery phase
-    if (deviceId === "discovery" && (topic.startsWith(`uc2/v1/${userId}/`) || topic.startsWith(`uc2/v2/${userId}/`)) && (topic.endsWith('/tele/sensors') || topic.endsWith('/tele'))) {
-      const mac = topic.split('/')[3];
-      console.log("[REACT-CLOUD] Recovering device:", mac);
-      const deviceRef = doc(db, "users", userId, "devices", mac);
-      setDoc(deviceRef, { id: mac, model: "ESP32", pairedAt: Date.now() }, { merge: true });
+    // 0.1 Handle V2 Discovery Process
+    if (topic.includes('/discovery/') && topic.endsWith('/info')) {
+      console.log("[REACT-CLOUD] Discovery received:", topic, data);
+      const macMatch = topic.match(/discovery\/([^\/]+)\/info/);
+      const mac = macMatch ? macMatch[1] : data.mac;
+      if (mac) {
+        setDiscoveredDevices(prev => {
+          if (prev.find(d => d.mac === mac)) return prev;
+          return [...prev, { mac, pairingCode: data.pairingCode ? String(data.pairingCode) : '', model: data.model || 'Unknown' }];
+        });
+      }
       return;
     }
 
@@ -290,7 +420,6 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
     const isSensors = topic.endsWith('/tele/sensors') || (isTele && data.type === 'sensors');
     const isSystemInfo = topic.endsWith('/tele/system') || (isTele && data.type === 'systemInfo');
     const isActorsSummary = topic.endsWith('/state/actors');
-    const isActorSingle = topic.includes('/state/actor/');
     const isConfig = topic.endsWith('/config');
     const isLog = topic.endsWith('/log');
 
@@ -349,17 +478,6 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
 
         return { ...prev, actors: nextActors };
       });
-    } else if (isActorSingle) {
-      const actorName = topic.split('/').pop();
-      if (actorName) {
-        setState(prev => ({
-          ...prev,
-          actors: {
-            ...prev.actors,
-            [actorName]: { ...(prev.actors[actorName] || {}), ...data }
-          }
-        }));
-      }
     } else if (isConfig) {
       setState(prev => {
         const nextActors = { ...prev.actors };
@@ -412,11 +530,15 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
   };
 
   const sendCloudCommand = (cmd: string) => {
-    if (!mqttClient || !mqttClient.connected) return;
+    const activeClient = clientRef.current;
+    if (!activeClient || !activeClient.connected) return;
     if (deviceId === "discovery") return;
     const baseV2 = `uc2/v2/${user?.uid}/${deviceId}`;
+    const fallbackBaseV2 = `uc2/v2/TestUser/${deviceId}`;
+    
     console.log(`[MQTT] Publishing to ${baseV2}/cmd/serial: ${cmd}`);
-    mqttClient.publish(`${baseV2}/cmd/serial`, cmd, { qos: 1 });
+    activeClient.publish(`${baseV2}/cmd/serial`, cmd, { qos: 1 });
+    activeClient.publish(`${fallbackBaseV2}/cmd/serial`, cmd, { qos: 1 });
   };
 
   /**
@@ -510,7 +632,7 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <IoTSyncContext.Provider value={{ state, mqttClient, deviceId, isConnected, sendCloudCommand, apiCall, loadHistory } as any}>
+    <IoTSyncContext.Provider value={{ state, mqttClient, deviceId, isConnected, discoveredDevices, sendCloudCommand, apiCall, loadHistory, pairDevice, addDeviceManually, userDevices, switchDevice } as any}>
       {children}
     </IoTSyncContext.Provider>
   );
