@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Modal from './Modal';
 import { useIoTSync } from '../../context/IoTSyncContext';
 import { DurationInput } from '../ui/DurationInput';
@@ -87,10 +87,16 @@ export default function ActorModal({ actorName, isOpen, onClose }: ActorModalPro
     return daysArr.map(d => d ? '1' : '0').join('');
   };
 
+  // Slider: sofortiges visuelles Feedback, aber Befehl erst 300ms nach dem
+  // letzten Zug senden (verhindert die Befehls-/Log-Flut beim Ziehen).
+  const pwmSendTimer = useRef<any>(null);
   const handleDirectPwmChange = (val: number) => {
     setDirectPwm(val);
-    const pwm255 = Math.round((val / 100) * 255);
-    apiCall('/api/controlActor', { method: 'POST', body: `actor=${actorName}&state=${pwm255}` });
+    if (pwmSendTimer.current) clearTimeout(pwmSendTimer.current);
+    pwmSendTimer.current = setTimeout(() => {
+      const pwm255 = Math.round((val / 100) * 255);
+      apiCall('/api/controlActor', { method: 'POST', body: `actor=${actorName}&state=${pwm255}` });
+    }, 300);
   };
 
   const TabBtn = ({ id, icon, label }: any) => (

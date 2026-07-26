@@ -42,10 +42,13 @@ export interface IoTSyncContextType {
 
 const IoTSyncContext = createContext<IoTSyncContextType | undefined>(undefined);
 
+// Backend-Anbindung. Broker/Port/User sind die Produktionswerte; das Passwort
+// wird beim Server-Deploy aus backend.env injiziert (bleibt NICHT im Repo).
 const GLOBAL_BROKER = "mqtt.soli-data-tech.com";
-const GLOBAL_PORT = 443;
+const GLOBAL_PORT = 8884;              // Mosquitto WSS (TLS)
 const GLOBAL_USER = "webapp_client";
-const GLOBAL_PASS = "WebAppSecure2026!";
+const GLOBAL_PASS = "";                // wird bei Deploy erzwungen (enforce-backend.py)
+const HISTORY_API = "https://api.soli-data-tech.com";
 
 export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
@@ -173,6 +176,44 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // Beim Laden/Verbinden die persistente Historie vom Server holen, damit Chart
+  // und Logs nach einem Browser-Refresh NICHT leer sind (Daten liegen im Collector).
+  const hydrateFromServer = async (devId: string) => {
+    if (!devId || devId === "discovery") return;
+    try {
+      const [tempRes, humRes, logRes] = await Promise.all([
+        fetch(`${HISTORY_API}/api/history?deviceId=${devId}&field=temperature&range=-24h`).then(r => r.ok ? r.json() : []),
+        fetch(`${HISTORY_API}/api/history?deviceId=${devId}&field=humidity&range=-24h`).then(r => r.ok ? r.json() : []),
+        fetch(`${HISTORY_API}/api/logs?deviceId=${devId}&limit=1000`).then(r => r.ok ? r.json() : []),
+      ]);
+      // Climate-Chart (env) aus Temp + Feuchte mergen: {x, t, h}
+      const byTs: Record<number, any> = {};
+      (Array.isArray(tempRes) ? tempRes : []).forEach((d: any) => {
+        const x = new Date(d.timestamp).getTime();
+        byTs[x] = { ...(byTs[x] || { x }), t: d.value };
+      });
+      (Array.isArray(humRes) ? humRes : []).forEach((d: any) => {
+        const x = new Date(d.timestamp).getTime();
+        byTs[x] = { ...(byTs[x] || { x }), h: d.value };
+      });
+      const env = Object.values(byTs).sort((a: any, b: any) => a.x - b.x);
+      // Logs auf das UI-Format mappen (API liefert neueste zuerst -> passt zu state.logs)
+      const logs = (Array.isArray(logRes) ? logRes : []).map((l: any, i: number) => ({
+        id: 'hist_' + l.ts + '_' + i,
+        ts: new Date((l.ts || 0) * 1000).toLocaleTimeString(),
+        lvl: l.level, tag: l.tag, msg: l.msg,
+      }));
+      setState(prev => ({
+        ...prev,
+        env: env.length ? env : prev.env,
+        // bereits eingetroffene Live-Logs oben behalten, persistente darunter
+        logs: logs.length ? [...prev.logs, ...logs].slice(0, 1000) : prev.logs,
+      }));
+    } catch (e) {
+      console.warn('[hydrateFromServer] fehlgeschlagen', e);
+    }
+  };
+
   const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredDevice[]>([]);
 
   const connectToDevice = async (device: any, userId: string) => {
@@ -239,6 +280,7 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
 
       // Initial preload: 1 hour (fallback to -1 later for all)
       await loadHistoryForDevice(userId, device.id, 1);
+      hydrateFromServer(device.id); // Chart + Logs aus dem Collector vorladen (überlebt Refresh)
     }
 
     const broker = GLOBAL_BROKER; 
@@ -258,12 +300,9 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
     };
 
     try {
-      // Use protocol wss:// to connect directly from the browser
+      // Direkt aus dem Browser per WebSocket-TLS zum Mosquitto-WSS-Listener (8884)
       const protocol = broker.includes('://') ? '' : 'wss://';
-      let url = `${protocol}${broker}:${port}/mqtt`;
-      if (broker === 'mqtt.soli-data-tech.com' && port === 443) {
-         url = 'wss://mqtt.soli-data-tech.com/mqtt'; // Usually requires /mqtt path for EMQX/Mosquitto over wss
-      }
+      const url = `${protocol}${broker}:${port}/mqtt`;
       const client = mqtt.connect(url, options);
       clientRef.current = client;
       setMqttClient(client);
@@ -272,17 +311,11 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
         console.log("[REACT-CLOUD] MQTT Connected");
         setIsConnected(true);
         if (device.id !== "discovery") {
-            // Subscribe explicitly to user's private channel and TestUser fallback to comply with ACL rules in EMQX
+            // Nur der private Nutzer-Kanal (kein TestUser-Fallback mehr)
             const baseUser = `uc2/v2/${userId}/${device.id}/#`;
-            const baseTest = `uc2/v2/TestUser/${device.id}/#`;
-            
             client.subscribe(baseUser, (err) => {
                if (err) console.error("Error subscribing to", baseUser, err);
                else console.log("Subscribed to", baseUser);
-            });
-            client.subscribe(baseTest, (err) => {
-               if (err) console.error("Error subscribing to", baseTest, err);
-               else console.log("Subscribed to", baseTest);
             });
         }
         
@@ -328,7 +361,7 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
         topic,
         msg: payload
       };
-      const logs = [newLog, ...prev.logs].slice(0, 100);
+      const logs = [newLog, ...prev.logs].slice(0, 1000);
       return { ...prev, logs };
     });
   };
@@ -403,7 +436,7 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
           topic,
           msg: JSON.stringify(data, null, 2)
         };
-        const logs = [newLog, ...prev.logs].slice(0, 200);
+        const logs = [newLog, ...prev.logs].slice(0, 1000);
         return { ...prev, logs };
       });
     }
@@ -540,11 +573,8 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
     if (!activeClient || !activeClient.connected) return;
     if (deviceId === "discovery") return;
     const baseV2 = `uc2/v2/${user?.uid}/${deviceId}`;
-    const fallbackBaseV2 = `uc2/v2/TestUser/${deviceId}`;
-    
     console.log(`[MQTT] Publishing to ${baseV2}/cmd/serial: ${cmd}`);
     activeClient.publish(`${baseV2}/cmd/serial`, cmd, { qos: 1 });
-    activeClient.publish(`${fallbackBaseV2}/cmd/serial`, cmd, { qos: 1 });
   };
 
   /**
