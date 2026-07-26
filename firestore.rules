@@ -40,6 +40,7 @@ service cloud.firestore {
         && (data.get('healthScore', 1) is number && data.get('healthScore', 1) >= 1 && data.get('healthScore', 1) <= 10)
         && (data.get('imageUrl', '') is string && data.get('imageUrl', '').size() <= 1000)
         // Verify plant ownership before allowing log creation
+        && exists(/databases/$(database)/documents/plants/$(data.plantId))
         && get(/databases/$(database)/documents/plants/$(data.plantId)).data.userId == request.auth.uid;
     }
 

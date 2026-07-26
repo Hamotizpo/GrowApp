@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useIoTSync } from '../context/IoTSyncContext';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { 
   Terminal, Filter, AlertTriangle, Info, AlertCircle, 
   Cpu, Download, Search, LineChart as ChartIcon, 

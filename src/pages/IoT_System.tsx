@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useIoTSync } from '../context/IoTSyncContext';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { Settings, Cpu, HardDrive, Wifi, WifiOff, RefreshCw, PowerOff, Cloud, ShieldCheck, Info, Save } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { db } from '../firebase';

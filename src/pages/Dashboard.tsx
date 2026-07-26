@@ -8,7 +8,7 @@ import IoTDashboard from './IoT_Dashboard';
 import IoTEnergy from './IoT_Energy';
 import IoTLog from './IoT_Log';
 import IoTSystem from './IoT_System';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { LayoutDashboard, Leaf, Activity, ScrollText, Settings, LogOut, Wifi, WifiOff } from 'lucide-react';
 import { cn } from '../lib/utils';
 

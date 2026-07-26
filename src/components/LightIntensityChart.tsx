@@ -9,7 +9,8 @@ import {
   CartesianGrid, 
   ReferenceLine,
   ReferenceArea,
-  ReferenceDot
+  ReferenceDot,
+  Label
 } from 'recharts';
 import { buildLightSeries, minutesFromClock, minutesToClockLabel, convertPwmToIntensity } from '../lib/lightChartUtils';
 
@@ -363,9 +364,9 @@ export default function LightIntensityChart({ env, actors, data: externalData, c
 
           <ReferenceLine x={currentTime} stroke="#ef4444" strokeWidth={1} strokeDasharray="3 3">
             {!compact && (
-              <label position="top" fill="#ef4444" fontSize={10} fontWeight="bold" offset={10}>
+              <Label position="top" fill="#ef4444" fontSize={10} fontWeight="bold" offset={10}>
                 NOW
-              </label>
+              </Label>
             )}
           </ReferenceLine>
 
@@ -428,7 +429,6 @@ export default function LightIntensityChart({ env, actors, data: externalData, c
               x={currentTime} 
               stroke="rgba(255,255,255,0.4)" 
               strokeDasharray="3 3" 
-              isFront 
               label={!compact ? { 
                 position: 'bottom', 
                 value: minutesToClockLabel(Math.floor(currentTime)), 
@@ -457,7 +457,6 @@ export default function LightIntensityChart({ env, actors, data: externalData, c
                 stroke={color}
                 strokeOpacity={0.15}
                 strokeDasharray="3 3"
-                isFront
               />
             );
 
@@ -467,7 +466,6 @@ export default function LightIntensityChart({ env, actors, data: externalData, c
                 key={`live-dot-${spectrumKey}`}
                 x={currentTime} 
                 y={val}
-                isFront
                 shape={(props: any) => {
                   const { cx, cy } = props;
                   if (isNaN(cx) || isNaN(cy)) return null;

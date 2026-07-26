@@ -4,22 +4,30 @@
 @theme {
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
   --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  
+  --color-primary: #2b7de9;
+  --color-primary-hover: #1f5fb3;
+  --color-secondary: #1f2937;
+  --color-accent: #f59e0b;
+  --color-success: #10b981;
+  --color-danger: #ef4444;
+  --color-muted-color: #94a3b8;
+  --color-card-bg: #0d2d3a;
+  --color-page-bg: #020817; 
+  --color-border-color: rgba(255, 255, 255, 0.1);
+  --radius-custom: 16px;
 }
 
-@layer base {
-  :root {
-    --primary-color: #2b7de9;
-    --primary-hover: #1f5fb3;
-    --secondary-color: #1f2937;
-    --accent-color: #f59e0b;
-    --success-color: #10b981;
-    --danger-color: #ef4444;
-    --muted-color: #94a3b8;
-    --border-radius: 16px;
-    --border-color: rgba(255, 255, 255, 0.1);
-    --card-bg: #0d2d3a;
-    --page-bg: #020817; 
-  }
+/* Base styles for dark mode */
+html, body, #root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: #020817;
+}
+body {
+  @apply bg-page-bg text-slate-100 antialiased;
 }
 
 @layer utilities {
@@ -37,9 +45,4 @@
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
     background-color: rgba(255, 255, 255, 0.3);
   }
-}
-
-/* Base styles for dark mode */
-body {
-  @apply bg-[#020817] text-slate-100 antialiased;
 }

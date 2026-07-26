@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useIoTSync } from '../context/IoTSyncContext';
 import { renderLightPlanCanvas, buildLightSeries, convertPwmToIntensity, minutesFromClock } from '../lib/lightChartUtils';
 import { ResponsiveContainer, AreaChart, Area, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { Thermometer, Droplets, Sun, Wind, Power, Droplet, Flame, Target, Settings, Leaf } from 'lucide-react';
 import TempModal from '../components/modals/TempModal';
 import HumidityModal from '../components/modals/HumidityModal';

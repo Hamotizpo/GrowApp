@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useIoTSync } from '../context/IoTSyncContext';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { Activity, Thermometer, Fan, Calculator, Zap, Battery, Euro } from 'lucide-react';
 import { cn } from '../lib/utils';
 

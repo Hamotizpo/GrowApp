@@ -11,7 +11,34 @@
     <title>GrowSafe IoT</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height: 100vh; background-color: #020817; color: white; display: flex; align-items: center; justify-content: center; font-family: sans-serif;">
+        Loading GrowSafe...
+      </div>
+    </div>
+    <script>
+      window.addEventListener('error', function(event) {
+        var root = document.getElementById('root');
+        if (root) {
+          root.innerHTML = '<div style="padding: 20px; background: #333; color: red; min-height: 100vh; font-family: monospace;">' + 
+            '<h2>Global Error Caught</h2>' + 
+            '<p>' + event.message + '</p>' +
+            '<p>' + event.filename + ':' + event.lineno + '</p>' +
+            '<pre>' + (event.error && event.error.stack ? event.error.stack : '') + '</pre>' +
+            '</div>';
+        }
+      });
+      window.addEventListener('unhandledrejection', function(event) {
+        var root = document.getElementById('root');
+        if (root) {
+          root.innerHTML = '<div style="padding: 20px; background: #333; color: red; min-height: 100vh; font-family: monospace;">' + 
+            '<h2>Unhandled Promise Rejection Caught</h2>' + 
+            '<p>' + (event.reason && event.reason.message ? event.reason.message : String(event.reason)) + '</p>' +
+            '<pre>' + (event.reason && event.reason.stack ? event.reason.stack : '') + '</pre>' +
+            '</div>';
+        }
+      });
+    </script>
     <script type="module" src="/src/main.tsx"></script>
     <script>
       if ('serviceWorker' in navigator) {

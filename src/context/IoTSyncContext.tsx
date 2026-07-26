@@ -70,6 +70,12 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return;
 
+    if (!db) {
+      console.warn("Database not initialized, entering discovery mode as fallback.");
+      connectToDevice({ id: "discovery" }, user.uid);
+      return;
+    }
+
     // 1. Listen to devices in Firestore
     const devicesRef = collection(db, "users", user.uid, "devices");
     const unsubscribe = onSnapshot(devicesRef, (snapshot) => {
@@ -338,7 +344,7 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addDeviceManually = async (deviceId: string): Promise<boolean> => {
-    if (!user) return false;
+    if (!user || !db) return false;
     try {
       console.log(`[REACT-CLOUD] Manually adding device ${deviceId} to user ${user.uid}`);
       await setDoc(doc(db, "users", user.uid, "devices", deviceId), {
@@ -354,8 +360,8 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
 
   const pairDevice = async (mac: string, code: string): Promise<boolean> => {
     const activeClient = clientRef.current;
-    if (!activeClient || !activeClient.connected || !user) {
-      console.warn("MQTT client not connected or user null");
+    if (!activeClient || !activeClient.connected || !user || !db) {
+      console.warn("MQTT client not connected or user/db null");
       return false;
     }
     

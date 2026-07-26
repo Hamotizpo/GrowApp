@@ -6,6 +6,11 @@ import { handleFirestoreError, OperationType } from '../lib/firestoreUtils';
 const PLANTS_COLLECTION = 'plants';
 
 export const subscribeToPlants = (userId: string, callback: (plants: Plant[]) => void) => {
+  if (!db) {
+    console.warn("Database not initialized, mocking empty plants.");
+    callback([]);
+    return () => {};
+  }
   const q = query(collection(db, PLANTS_COLLECTION), where('userId', '==', userId));
   return onSnapshot(q, (snapshot) => {
     const plants: Plant[] = [];
@@ -15,6 +20,8 @@ export const subscribeToPlants = (userId: string, callback: (plants: Plant[]) =>
     callback(plants);
   }, (error) => {
     handleFirestoreError(error, OperationType.LIST, PLANTS_COLLECTION);
+    // Continue loading even on error
+    callback([]);
   });
 };
 
