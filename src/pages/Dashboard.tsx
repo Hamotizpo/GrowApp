@@ -15,7 +15,7 @@ import { cn } from '../lib/utils';
 export default function Dashboard() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const { state, isConnected } = useIoTSync();
+  const { state, isConnected, userDevices, switchDevice, deviceId } = useIoTSync();
   const [activeTab, setActiveTab] = useState<'home' | 'dashboard' | 'energie' | 'log' | 'system' | 'plants'>('home');
   const [plants, setPlants] = useState<Plant[]>([]);
   const [loading, setLoading] = useState(true);
@@ -64,9 +64,24 @@ export default function Dashboard() {
             <p className="text-muted-color text-sm mt-2">Here is a quick overview of your system.</p>
           </div>
           <div className="flex items-center gap-4">
+            {/* Geräte-/Zelt-Umschalter (Multi-Device). Minimal – in AI Studio frei restylebar. */}
+            {userDevices && userDevices.length > 1 && (
+              <select
+                value={deviceId || ''}
+                onChange={(e) => switchDevice(e.target.value)}
+                className="p-3 bg-black/20 rounded-xl border border-white/5 text-sm text-white shadow-xl focus:outline-none"
+                title="Zelt / Gerät wählen"
+              >
+                {userDevices.map((d: any) => (
+                  <option key={d.id} value={d.id} className="bg-teal-950">
+                    {d.name || d.model || d.id}
+                  </option>
+                ))}
+              </select>
+            )}
             <div className="p-3 bg-black/20 rounded-xl border border-white/5 flex items-center justify-between shadow-xl">
               <span className="text-[11px] text-muted-color font-bold uppercase tracking-widest flex items-center gap-2">
-                {isConnected ? <Wifi className="w-4 h-4 text-emerald-400" /> : <WifiOff className="w-4 h-4 text-red-400" />} 
+                {isConnected ? <Wifi className="w-4 h-4 text-emerald-400" /> : <WifiOff className="w-4 h-4 text-red-400" />}
                 {isConnected ? 'ONLINE' : 'OFFLINE'}
               </span>
             </div>

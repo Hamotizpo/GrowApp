@@ -54,6 +54,7 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const [mqttClient, setMqttClient] = useState<MqttClient | null>(null);
   const clientRef = React.useRef<MqttClient | null>(null);
+  const deviceIdRef = React.useRef<string | null>(null); // aktuelles Gerät (kein stale-closure)
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [userDevices, setUserDevices] = useState<any[]>([]);
   const [isConnected, setIsConnected] = useState(false);
@@ -218,11 +219,12 @@ export function IoTSyncProvider({ children }: { children: React.ReactNode }) {
 
   const connectToDevice = async (device: any, userId: string) => {
     if (clientRef.current) {
-      if (deviceId === device.id && clientRef.current.connected) return;
+      if (deviceIdRef.current === device.id && clientRef.current.connected) return;
       clientRef.current.end();
       clientRef.current = null;
     }
-    
+
+    deviceIdRef.current = device.id;
     setDeviceId(device.id);
     
     // Preload state from Firestore cached device data
